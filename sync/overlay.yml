@@ -1,0 +1,209 @@
+# Hand-written parts of .github/workflows/release.yml.
+#
+# sync/generate.py takes everything else (the OpenVINO build jobs, ui-build, top-level env,
+# permissions, concurrency) from .github/workflows/release.yml of ravi9/llama.cpp, so packaging
+# changes on the source branch reach this repo by re-running the generator.
+#
+#   name, run-name, on : replace the source workflow's values
+#   env                : merged over the source workflow's env
+#   jobs.check-release : replaces the source job (the kept jobs read its outputs)
+#   jobs.publish       : release-publish.yml's publish job, restricted to the OpenVINO packages
+
+name: Release (OpenVINO)
+
+run-name: "Release (OpenVINO): ${{ inputs.ref }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch, tag or commit of ravi9/llama.cpp to build'
+        required: true
+        default: 'dev_backend_openvino'
+        type: string
+
+env:
+  BRANCH_NAME: ${{ inputs.ref }}
+
+jobs:
+  check-release:
+    runs-on: ubuntu-24.04
+
+    outputs:
+      should_release: ${{ steps.check.outputs.should_release }}
+      tag_name: ${{ steps.tag.outputs.name }}
+      sha: ${{ steps.source.outputs.sha }}
+      commit_message: ${{ steps.source.outputs.commit_message }}
+
+    steps:
+      - id: check
+        run: |
+          echo "should_release=true" >> $GITHUB_OUTPUT
+
+      - name: Clone
+        id: checkout
+        uses: actions/checkout@v6
+        with:
+          repository: ravi9/llama.cpp
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+
+      # checked out after the source repo, whose checkout cleans the workspace
+      - name: Clone this repo
+        uses: actions/checkout@v6
+        with:
+          path: self
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Check that this workflow matches the source branch
+        run: |
+          pip install pyyaml
+          python self/sync/generate.py --check --src .
+
+      - name: Determine tag name
+        id: tag
+        uses: ./.github/actions/get-tag-name
+
+      - name: Resolve source commit
+        id: source
+        run: |
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          delim="EOF_$(openssl rand -hex 8)"
+          {
+            echo "commit_message<<${delim}"
+            git log -1 --format=%B
+            echo "${delim}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check that the release does not exist yet
+        env:
+          TAG: ${{ steps.tag.outputs.name }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release ${TAG} already exists in ${GITHUB_REPOSITORY}. Delete it to rebuild this commit."
+            exit 1
+          fi
+          echo "Release tag: ${TAG}"
+
+  publish:
+    needs: [check-release, ubuntu-24-openvino, windows-openvino, windows-cpu]
+
+    # Fine-grained permission
+    # https://docs.github.com/en/actions/security-for-github-actions/security-guides/automatic-token-authentication#modifying-the-permissions-for-the-github_token
+    permissions:
+        actions: read
+        contents: write # for creating release
+        id-token: write
+        attestations: write
+
+    runs-on: ubuntu-latest
+
+    env:
+      TAG_NAME: ${{ needs.check-release.outputs.tag_name }}
+      SOURCE_SHA: ${{ needs.check-release.outputs.sha }}
+
+    steps:
+      - name: Download artifacts
+        id: download-artifact
+        uses: actions/download-artifact@v8
+        with:
+          path: ./artifact
+          merge-multiple: true
+          skip-decompress: true
+
+      - name: Merge artifacts
+        id: move_artifacts
+        run: |
+          mkdir -p release
+
+          # the windows-cpu zip contains the full toolset (llama-server with the embedded
+          # UI, ggml-cpu) - inject it into the windows-openvino zip so that it ships the
+          # same binaries, only with the OpenVINO backend library on top
+          echo "Injecting windows-cpu binaries (llama-server + CPU backend) into the OpenVINO zip..."
+          cpu_zip="artifact/llama-bin-win-cpu-x64.zip"
+          temp_dir=$(mktemp -d)
+          unzip "$cpu_zip" -d "$temp_dir"
+          for target_zip in artifact/llama-bin-win-*-x64.zip; do
+            if [[ "$target_zip" == "$cpu_zip" ]]; then
+              continue
+            fi
+            echo "Injecting into $(basename "$target_zip")"
+            realpath_target_zip=$(realpath "$target_zip")
+            (cd "$temp_dir" && zip -r "$realpath_target_zip" .)
+          done
+          rm -rf "$temp_dir"
+
+          # OpenVINO-only release: the windows-cpu zip and the UI are not published on their own
+          rm -f "$cpu_zip" artifact/llama-ui.zip
+
+          echo "Renaming and moving zips to release..."
+          for zip_file in artifact/llama-bin-win-*.zip; do
+            base_name=$(basename "$zip_file" .zip)
+            zip_name="llama-${TAG_NAME}-${base_name#llama-}.zip"
+            echo "Moving $zip_file to release/$zip_name"
+            mv "$zip_file" "release/$zip_name"
+          done
+
+          echo "Moving other artifacts..."
+          mv -v artifact/*.tar.gz release
+
+          ls -la release
+
+      - name: Attest release artifacts
+        id: attest
+        uses: actions/attest@v4
+        with:
+          subject-path: 'release/*'
+
+      - name: Create release
+        id: create_release
+        uses: ggml-org/action-create-release@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ env.TAG_NAME }}
+          commitish: ${{ github.sha }}
+          prerelease: true
+          body: |
+            OpenVINO backend build of [ravi9/llama.cpp@${{ inputs.ref }}](https://github.com/ravi9/llama.cpp/tree/${{ inputs.ref }}), commit [`${{ env.SOURCE_SHA }}`](https://github.com/ravi9/llama.cpp/commit/${{ env.SOURCE_SHA }}).
+
+            <details open>
+
+            ${{ needs.check-release.outputs.commit_message }}
+
+            </details>
+
+            **Attestations:**
+            - <${{ steps.attest.outputs.attestation-url }}>
+
+            **Packages** (see Assets below):
+            - Ubuntu x64 (OpenVINO): `llama-${{ env.TAG_NAME }}-bin-ubuntu-openvino-<version>-x64.tar.gz`
+            - Windows x64 (OpenVINO): `llama-${{ env.TAG_NAME }}-bin-win-openvino-<version>-x64.zip`
+
+            Build: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+      - name: Upload release
+        id: upload_release
+        uses: actions/github-script@v8
+        with:
+          github-token: ${{secrets.GITHUB_TOKEN}}
+          script: |
+            const path = require('path');
+            const fs = require('fs');
+            const release_id = '${{ steps.create_release.outputs.id }}';
+            for (let file of await fs.readdirSync('./release')) {
+              if (path.extname(file) === '.zip' || file.endsWith('.tar.gz')) {
+                console.log('uploadReleaseAsset', file);
+                await github.rest.repos.uploadReleaseAsset({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  release_id: release_id,
+                  name: file,
+                  data: await fs.readFileSync(`./release/${file}`)
+                });
+              }
+            }
