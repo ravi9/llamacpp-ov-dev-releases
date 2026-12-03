@@ -428,7 +428,7 @@ jobs:
         with:
           tag_name: ${{ env.TAG_NAME }}
           commitish: ${{ github.sha }}
-          prerelease: true
+          prerelease: false
           body: |
             OpenVINO backend build of [ravi9/llama.cpp@${{ inputs.ref }}](https://github.com/ravi9/llama.cpp/tree/${{ inputs.ref }}), commit [`${{ env.SOURCE_SHA }}`](https://github.com/ravi9/llama.cpp/commit/${{ env.SOURCE_SHA }}).
 

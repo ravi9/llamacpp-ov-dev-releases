@@ -167,7 +167,8 @@ jobs:
         with:
           tag_name: ${{ env.TAG_NAME }}
           commitish: ${{ github.sha }}
-          prerelease: true
+          # not a pre-release, so that the /releases/latest link points at the newest build
+          prerelease: false
           body: |
             OpenVINO backend build of [ravi9/llama.cpp@${{ inputs.ref }}](https://github.com/ravi9/llama.cpp/tree/${{ inputs.ref }}), commit [`${{ env.SOURCE_SHA }}`](https://github.com/ravi9/llama.cpp/commit/${{ env.SOURCE_SHA }}).
 
