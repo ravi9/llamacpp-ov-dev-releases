@@ -432,7 +432,8 @@ jobs:
           body: |
             OpenVINO backend build of [ravi9/llama.cpp@${{ inputs.ref }}](https://github.com/ravi9/llama.cpp/tree/${{ inputs.ref }}), commit [`${{ env.SOURCE_SHA }}`](https://github.com/ravi9/llama.cpp/commit/${{ env.SOURCE_SHA }}).
 
-            <details open>
+            <details>
+            <summary>Commit message</summary>
 
             ${{ needs.check-release.outputs.commit_message }}
 
