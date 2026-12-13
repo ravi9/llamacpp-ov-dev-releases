@@ -90,8 +90,8 @@ jobs:
     if: ${{ needs.check-release.outputs.should_release == 'true' }}
     runs-on: ubuntu-24.04
     env:
-      OPENVINO_VERSION_MAJOR: '2026.5'
-      OPENVINO_VERSION_FULL: 2026.5.0.23836.73088206582
+      OPENVINO_VERSION_MAJOR: 2026.5.1
+      OPENVINO_VERSION_FULL: 2026.5.1.23908.ab249a03430
     steps:
       - name: Clone
         id: checkout
@@ -187,8 +187,8 @@ jobs:
     if: ${{ needs.check-release.outputs.should_release == 'true' }}
     runs-on: windows-2022
     env:
-      OPENVINO_VERSION_MAJOR: '2026.5'
-      OPENVINO_VERSION_FULL: 2026.5.0.23836.73088206582
+      OPENVINO_VERSION_MAJOR: 2026.5.1
+      OPENVINO_VERSION_FULL: 2026.5.1.23908.ab249a03430
     steps:
       - name: Clone
         id: checkout
