@@ -26,8 +26,13 @@ On-demand OpenVINO-only release packages of [ravi9/llama.cpp](https://github.com
 | `.github/workflows/release.yml` | Generated: overlay + `ubuntu-24-openvino`, `windows-openvino`, `windows-cpu` (x64), `ui-build` |
 | `.github/workflows/ui-build.yml` | Generated: the fork's `ui-build.yml`, checking out `ravi9/llama.cpp` |
 
-- Every release run first checks that the committed workflow matches the branch being built. If packaging changed upstream (and reached `dev_backend_openvino`), the run fails with a diff.
-- To update (needs Python 3 + PyYAML):
+- Every release run first regenerates the workflow from the latest commit of the ref it builds (`dev_backend_openvino` by default). If that changes the workflow, the run commits it to `main`, starts a new release run, and builds nothing itself. The new run builds and publishes.
+- Building another ref commits that ref's workflow; the next `dev_backend_openvino` run syncs it back.
+- The commit needs the `WORKFLOW_SYNC_TOKEN` secret, because `github.token` cannot change workflow files. Use a fine-grained token for this repository only, with Contents and Workflows read and write. Without it, a run whose workflow is out of date fails with the diff.
+  ```sh
+  gh secret set WORKFLOW_SYNC_TOKEN -R ravi9/llamacpp-ov-dev-releases
+  ```
+- To update by hand (needs Python 3 + PyYAML):
   ```sh
   python3 sync/generate.py            # from dev_backend_openvino; --ref <branch> or --src <llama.cpp checkout> for others
   git commit -am "Sync release workflow with dev_backend_openvino" && git push
